@@ -15,12 +15,11 @@ jobs:
   publish:
     if: >-
       github.event.issue.pull_request &&
-      github.event.comment.user.id == 199175422 &&
-      startsWith(github.event.comment.body, '<!-- codex-pull-request-review-summary -->')
+      github.event.comment.user.id == 199175422
     runs-on: ubuntu-latest
     timeout-minutes: 3
     concurrency:
-      group: codex-summary-${{ github.event.issue.number }}
+      group: codex-summary-${{ github.event.comment.id }}
       cancel-in-progress: false
     steps:
       - name: Check the live review against the PR head
@@ -29,6 +28,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Removing the marker on edit must revoke a previous success too.
+          marker='<!-- codex-pull-request-review-summary -->'
+          if ! jq -e --arg marker "$marker" '
+            [.comment.body, .changes.body.from] | any((. // "") | startswith($marker))
+          ' "$GITHUB_EVENT_PATH" >/dev/null; then
+            exit 0
+          fi
           repo="repos/$GITHUB_REPOSITORY"
           pr=$(jq -er '.issue.number' "$GITHUB_EVENT_PATH")
           id=$(jq -er '.comment.id' "$GITHUB_EVENT_PATH")
@@ -38,7 +44,9 @@ jobs:
           # Bind the result to this exact commit. A rerun or a delayed delivery
           # must never certify a newer commit with an older review.
           state=failure
-          if jq -e '.action != "deleted" and .sender.id == 199175422' "$GITHUB_EVENT_PATH" >/dev/null; then
+          if jq -e --arg marker "$marker" '
+            .action != "deleted" and .sender.id == 199175422 and (.comment.body | startswith($marker))
+          ' "$GITHUB_EVENT_PATH" >/dev/null; then
             live=$(gh api "$repo/issues/comments/$id")
             if ! jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
               .user.id == 199175422 and .user.login == "chatgpt-codex-connector[bot]"
