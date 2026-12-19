@@ -4,7 +4,8 @@
 
 - Start from the current GitHub `main` on a separate branch. Submit changes through a pull request. Never push directly to `main`, force-push it, or bypass review.
 - Describe the behavior change, test evidence and any skipped checks. Run `python3 -m unittest discover -s tests -v` for tool or example changes.
-- Wait for Codex to review the latest revision after each push. If automatic review is missing, request a new review on the PR. Silence, a pending run, an error or a result on a previous revision cannot count as a pass.
+- After each push, wait for a completed Codex cloud review of the exact PR head SHA and a successful `Codex / review` commit status. Check the review summary and any inline threads as well. A passing workflow run alone only confirms that the publisher ran.
+- If the review is missing or failed, leave the PR open. Check the [status workflow](.github/workflows/codex-review-status.yml) and request a fresh cloud review with `@codex review` on the PR. If the connector changes its summary format, repair the integration before relying on it. Never substitute local feedback, an earlier revision or a manually posted success.
 - Fix blocking findings, resolve review conversations and rerun the relevant tests. Merge only after verifying a clean review of the current head and successful required checks.
 
 ## Code Review Rules
