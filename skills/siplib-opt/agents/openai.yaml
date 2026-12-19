@@ -1,0 +1,4 @@
+interface:
+  display_name: "siplib-opt"
+  short_description: "Profile hot paths and verify safe algorithm speedups"
+  default_prompt: "Use $siplib-opt to find the bottleneck, preserve outputs, and measure the end-to-end improvement."
