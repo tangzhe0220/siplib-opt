@@ -1,0 +1,75 @@
+name: Codex review status
+
+# Only repository-controlled code runs here. Never check out the PR or execute
+# comment contents. No matching bot summary means no passing commit status.
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions:
+  issues: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  publish:
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.comment.user.id == 199175422
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: codex-summary-${{ github.event.comment.id }}
+      cancel-in-progress: false
+    steps:
+      - name: Check the live review against the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Removing the marker on edit must revoke a previous success too.
+          marker='<!-- codex-pull-request-review-summary -->'
+          if ! jq -e --arg marker "$marker" '
+            [.comment.body, .changes.body.from] | any((. // "") | startswith($marker))
+          ' "$GITHUB_EVENT_PATH" >/dev/null; then
+            exit 0
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          pr=$(jq -er '.issue.number' "$GITHUB_EVENT_PATH")
+          id=$(jq -er '.comment.id' "$GITHUB_EVENT_PATH")
+          head=$(gh api "$repo/pulls/$pr" --jq 'select(.state == "open" and .base.ref == "main") | .head.sha')
+          [[ -n "$head" ]] || exit 0
+
+          # Bind the result to this exact commit. A rerun or a delayed delivery
+          # must never certify a newer commit with an older review.
+          state=failure
+          if jq -e --arg marker "$marker" '
+            .action != "deleted" and .sender.id == 199175422 and (.comment.body | startswith($marker))
+          ' "$GITHUB_EVENT_PATH" >/dev/null; then
+            live=$(gh api "$repo/issues/comments/$id")
+            if ! jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
+              .user.id == 199175422 and .user.login == "chatgpt-codex-connector[bot]"
+              and .body == $event[0].comment.body
+            ' <<<"$live" >/dev/null; then
+              exit 0
+            fi
+            state=$(jq -r --arg head "$head" '
+              try (
+                .body | split("\n")[1] |
+                ltrimstr("<!-- codex-review-state:v1 ") | rtrimstr(" -->") |
+                fromjson | .code_review |
+                if .commit_sha != $head then "pending"
+                elif .status == "running" then "pending"
+                elif .status == "completed" and .has_any_findings == false
+                     and .has_unresolved_findings == false then "success"
+                else "failure" end
+              ) catch "failure"
+            ' <<<"$live")
+          fi
+
+          gh api --method POST "$repo/statuses/$head" \
+            -f context='Codex / review' -f state="$state" \
+            -f description="Codex review for PR #$pr: $state" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$pr#issuecomment-$id" \
+            --silent
